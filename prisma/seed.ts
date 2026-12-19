@@ -1,15 +1,10 @@
 import { PrismaClient } from "@prisma/client";
+import { assertSeedAllowed, seedInsertOnly } from "./seed-lib";
 
 const prisma = new PrismaClient();
 
 const images = [
-  {
-    title: "Front Exterior",
-    alt: "Front exterior real estate photo of a two-story home with porch",
-    category: "Exterior",
-    imageUrl: "/images/portfolio/real-estate-photo-01.jpg",
-    featured: true
-  },
+  // QA-25 / 4.21: the old hero exterior (legible house number) is deleted from the repo, row and file.
   {
     title: "Back Patio",
     alt: "Back patio and yard real estate photo with mature trees",
@@ -101,7 +96,7 @@ const services = [
     description: "Professionally edited listing photos for condos, apartments, and smaller homes where speed and clarity matter.",
     startingAt: 100,
     deliverable: "10-15 professionally edited photos",
-    turnaround: "Fast delivery",
+    turnaround: "Confirmed when you book",
     featured: true
   },
   {
@@ -109,13 +104,13 @@ const services = [
     slug: "standard-photo-package",
     category: "PHOTO",
     priceLabel: "$135",
-    bestUse: "Most popular",
+    bestUse: "Best for most single-family homes",
     squareFeet: "Up to 2,500 sq ft",
     summary: "Balanced coverage for the majority of single-family listings.",
     description: "Interior and exterior coverage edited for accurate color, straight verticals, and polished listing presentation.",
     startingAt: 135,
     deliverable: "20-25 professionally edited photos",
-    turnaround: "Fast delivery",
+    turnaround: "Confirmed when you book",
     featured: true,
     sortOrder: 1
   },
@@ -130,7 +125,7 @@ const services = [
     description: "A fuller listing gallery with more room coverage, exterior angles, and details that help buyers understand the property.",
     startingAt: 200,
     deliverable: "30-40 professionally edited photos",
-    turnaround: "Fast delivery",
+    turnaround: "Confirmed when you book",
     featured: true,
     sortOrder: 2
   },
@@ -142,7 +137,7 @@ const services = [
     bestUse: "Best for estates",
     squareFeet: "4,000+ sq ft",
     summary: "Custom coverage for large homes, estates, and listings with broader marketing needs.",
-    description: "A larger image set planned around property size, features, acreage, and final marketing scope.",
+    description: "A larger image set planned around property size, features, lot size, and final marketing scope.",
     startingAt: 250,
     deliverable: "40-60 professionally edited photos",
     turnaround: "Custom timeline",
@@ -198,7 +193,7 @@ const services = [
     description: "A straightforward property walkthrough that helps buyers understand room flow and overall layout.",
     startingAt: 150,
     deliverable: "1-2 minute property walkthrough video",
-    turnaround: "Fast delivery",
+    turnaround: "Confirmed when you book",
     sortOrder: 20
   },
   {
@@ -224,7 +219,7 @@ const services = [
     description: "A concise video introducing the agent, team, or brand for social media and listing promotions.",
     startingAt: 125,
     deliverable: "Short agent or brand introduction video",
-    turnaround: "Fast delivery",
+    turnaround: "Confirmed when you book",
     sortOrder: 22
   },
   {
@@ -243,46 +238,37 @@ const services = [
 ];
 
 async function main() {
-  await prisma.service.deleteMany({
-    where: {
-      slug: {
-        notIn: services.map((service) => service.slug)
+  // SEC-5: refuse production and non-local databases before any query runs.
+  assertSeedAllowed(process.env);
+
+  // Insert-only: rows that already exist (edited or added in /admin) are never
+  // updated or deleted.
+  const result = await seedInsertOnly(
+    {
+      service: {
+        findUnique: (args) => prisma.service.findUnique(args),
+        create: (args) => prisma.service.create(args)
+      },
+      galleryImage: {
+        findFirst: (args) => prisma.galleryImage.findFirst(args),
+        create: (args) => prisma.galleryImage.create(args)
       }
-    }
-  });
+    },
+    services,
+    images
+  );
 
-  for (const service of services) {
-    await prisma.service.upsert({
-      where: { slug: service.slug },
-      update: service,
-      create: service
-    });
-  }
-
-  await prisma.galleryImage.deleteMany({
-    where: {
-      imageUrl: {
-        notIn: images.map((item) => item.imageUrl)
-      }
-    }
-  });
-
-  for (const image of images) {
-    const existing = await prisma.galleryImage.findFirst({ where: { imageUrl: image.imageUrl } });
-    if (!existing) {
-      await prisma.galleryImage.create({ data: image });
-    } else {
-      await prisma.galleryImage.update({ where: { id: existing.id }, data: image });
-    }
-  }
+  console.log(
+    `Seed done (insert-only): ${result.servicesCreated} services added, ${result.servicesSkipped} already present; ` +
+      `${result.imagesCreated} images added, ${result.imagesSkipped} already present.`
+  );
 }
 
 main()
+  .catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  })
   .finally(async () => {
     await prisma.$disconnect();
-  })
-  .catch(async (error) => {
-    console.error(error);
-    await prisma.$disconnect();
-    process.exit(1);
   });
